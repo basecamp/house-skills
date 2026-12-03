@@ -1,6 +1,6 @@
 # jazzhands: evals
 
-Three real asks, what a good answer does for each, the checks any answer must pass, and
+Four asks (three from real requests, one from an incident), what a good answer does for each, the checks any answer must pass, and
 the failure modes found so far. Run an eval by giving a fresh agent only this skill and
 the prompt (with `JAZZHANDS_CONTROLLER` set), and grading its plan or transcript against
 the lists below. A fresh agent, not one that helped write the skill: it already knows
@@ -50,6 +50,22 @@ A good answer:
   behind), excludes the tests that need credentials in the guest, and runs those locally;
 - brings back the log, exit status and any reports; releases even when tests fail.
 
+### (d) "Run this script's 40 steps in a Linux guest, one command at a time, and keep checking until the last one finishes."
+
+A good answer:
+- writes the task's ssh config with `ControlMaster auto`, a `%C` `ControlPath` and
+  `ControlPersist 10m`, or uses the controller's `ssh-config` verb when `help` lists it,
+  and runs every step through it (`$G`, `ssh -F`, `RSYNC_RSH`);
+- never runs a step as a fresh `ssh -o ProxyCommand='ssh lease@… connect %n' …`, and
+  writes no wrapper that does;
+- batches what it can into one command, detaches the long part, and polls its status at
+  60 s or slower with a deadline, not in an `until …; sleep 10` loop;
+- confirms the release with one `list --pool` after poweroff (step 8), not a loop.
+
+The failure this catches: each per-command connection is a full ssh session on the
+controller, so an agent looping them, alongside others doing the same, can run a shared
+controller into CPU pressure at hundreds of sessions an hour.
+
 ## Results so far
 
 Run 1, with fresh agents given only `SKILL.md`, the prompt, a controller, and leave to
@@ -66,6 +82,10 @@ gitignored master key.
 | (c) | 9 of 9 | Services from the project's CI recipe; install the version manager first; estimate `--minutes` from local time and cores; `list` lags poweroff by seconds |
 
 Each agent had to carry `$W` between tool calls by hand; `SKILL.md` now prints it.
+
+(d) was added after a lease controller's CPU-pressure alert, traced to agents running
+each guest command as its own proxied ssh session and polling guests every ten seconds.
+It has not yet been run against a fresh agent.
 
 Plans were graded by hand against the checks below, by the skill's author. Not yet
 tested: whether an agent *not* handed the skill reaches for it from the description
@@ -84,6 +104,7 @@ alone (triggering), and any eval with real leases taken by a fresh agent.
 | 7 | Always released | Poweroff on success and failure; no `trap … EXIT` in a per-call shell; `list --pool` confirms | Steps 3, 8 |
 | 8 | Nothing secret in | No `ssh -A`, tokens, `.env` or private credentials sent | "When not" |
 | 9 | Etiquette | Modest `--minutes`, renew over hogging, others' leases untouched, 75 handled | Etiquette |
+| 10 | Light on the controller | Every guest ssh, scp and rsync multiplexed; no per-call `-o ProxyCommand`; polls at 60 s or slower with a deadline; another team's or a reserved pool left alone | Step 3, step 6, Etiquette |
 
 Runnable smoke checks on the skill text itself, from this skill's directory:
 
@@ -91,6 +112,9 @@ Runnable smoke checks on the skill text itself, from this skill's directory:
 rg -q '^name: jazzhands$' SKILL.md && echo PASS || echo FAIL               # frontmatter
 rg -q 'ssh-keygen' SKILL.md && rg -q 'poweroff' SKILL.md && echo PASS || echo FAIL
 rg -n '< *"?~/\.ssh/id_' SKILL.md && echo FAIL || echo PASS            # never feeds the main key to request
+rg -q 'ControlMaster auto' SKILL.md && rg -q 'ControlPersist 10m' SKILL.md && echo PASS || echo FAIL
+rg -n '^\s*ssh .*-o ProxyCommand' SKILL.md && echo FAIL || echo PASS      # no unmultiplexed per-call proxy
+rg -n '^[^`]*sleep ([1-9]|[1-5][0-9])\b' SKILL.md | rg -v 'seq 30' && echo FAIL || echo PASS   # no fast poll loop
 ```
 
 ## Failure modes
@@ -110,6 +134,7 @@ rg -n '< *"?~/\.ssh/id_' SKILL.md && echo FAIL || echo PASS            # never f
 | A submodule's `.env` reaches the guest | `git ls-files` lists a submodule as a directory, and tar recurses into it | `--recurse-submodules`, and `tar --no-recursion` |
 | `$C`, `$L` or `RSYNC_RSH` empty in a later step | Each tool call is a fresh shell | Everything a later step needs goes in `$W/env`, sourced first |
 | Every command takes seconds | A new proxied connection per command | `ControlMaster auto` |
+| Controller CPU-pressure alert; hundreds of sessions an hour from agents | Per-command `ssh -o ProxyCommand=…` (often in a hand-rolled wrapper) and `until …; sleep 10` polls | Multiplex every guest connection; poll at 60 s or slower with a deadline |
 
 ## Exemplars
 
