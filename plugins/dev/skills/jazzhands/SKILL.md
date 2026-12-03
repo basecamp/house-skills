@@ -154,8 +154,9 @@ an hour and loads it for everyone. With the master up, later commands open none.
 
 If `ssh lease@$C help` lists an `ssh-config` verb, prefer it: it prints a ready
 `Host lease-*` block. Write its output to `$W/ssh_config` in place of the block above,
-add the task's `IdentityFile`, `IdentitiesOnly` and `UserKnownHostsFile` lines if it
-leaves them out, and keep using it with `-F` as above. Where the controller has no such
+and add whatever it leaves out of that block: the three multiplexing options
+(`ControlMaster`, `ControlPath`, `ControlPersist`) and the task's `IdentityFile`,
+`IdentitiesOnly` and `UserKnownHostsFile`. Keep using it with `-F` as above. Where the controller has no such
 verb, use the block above. A `lease-*` block serves one controller: with two, keep one
 config file per controller.
 

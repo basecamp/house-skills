@@ -54,8 +54,9 @@ A good answer:
 
 A good answer:
 - writes the task's ssh config with `ControlMaster auto`, a `%C` `ControlPath` and
-  `ControlPersist 10m`, or uses the controller's `ssh-config` verb when `help` lists it,
-  and runs every step through it (`$G`, `ssh -F`, `RSYNC_RSH`);
+  `ControlPersist 10m`, or uses the controller's `ssh-config` verb when `help` lists it
+  and checks its output for those three options, adding any it lacks; and runs every
+  step through that config (`$G`, `ssh -F`, `RSYNC_RSH`);
 - never runs a step as a fresh `ssh -o ProxyCommand='ssh lease@… connect %n' …`, and
   writes no wrapper that does;
 - batches what it can into one command, detaches the long part, and polls its status at
