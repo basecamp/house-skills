@@ -61,7 +61,9 @@ read them each time, never hard-code them. In `--json`: `.pool`, `.guests[].os`,
 
 Pick a pool by guest OS first, then by free slots; among equals, leave the pool with the
 longest leases for jobs that need them. Different pools can share the same
-machines, so one pool's lease can take another's free slot.
+machines, so one pool's lease can take another's free slot. If a pool's name or
+description marks it as another team's, or as reserved, use a general pool unless the
+user says otherwise.
 
 ## The loop
 
@@ -137,8 +139,26 @@ trap '$G "systemctl poweroff" || true; ssh -F "$W/ssh_config" -O exit "root@$L" 
 ```
 
 A fresh guest refuses ssh for seconds to tens of seconds after `request` returns: retry, as above.
-Each new proxied connection costs a few seconds; `ControlMaster` makes the rest free.
+Until the first connection succeeds there is no master to share, so each try is a new
+session; that bounded boot retry is the only exception to the rule below.
+
+**Every ssh, scp and rsync to a guest goes through a multiplexed connection**
+(`ControlMaster auto`, `ControlPath` with `%C`, `ControlPersist 10m`, as above): use `$G`,
+`ssh -F "$W/ssh_config"`, `scp -F "$W/ssh_config"` or `RSYNC_RSH`. Never run a guest
+command as a fresh `ssh -o ProxyCommand=…`, and never write a wrapper that passes its
+own `ProxyCommand` per call without those three options. Each new connection to a guest
+opens a full ssh session on the controller, and many agents share one controller: a
+connection per command, in a script or a polling loop, adds up to hundreds of sessions
+an hour and loads it for everyone. With the master up, later commands open none.
 `ControlPath` must stay short (a Unix socket path, under about 100 bytes), hence `%C`.
+
+If `ssh lease@$C help` lists an `ssh-config` verb, prefer it: it prints a ready
+`Host lease-*` block. Write its output to `$W/ssh_config` in place of the block above,
+and add whatever it leaves out of that block: the three multiplexing options
+(`ControlMaster`, `ControlPath`, `ControlPersist`) and the task's `IdentityFile`,
+`IdentitiesOnly` and `UserKnownHostsFile`. Keep using it with `-F` as above. Where the controller has no such
+verb, use the block above. A `lease-*` block serves one controller: with two, keep one
+config file per controller.
 
 ### 4. Look before you assume
 
@@ -210,8 +230,12 @@ Detach it in the guest, then poll:
 
 ```sh
 $G 'cd work && nohup sh -c "<cmd>; echo \$? > exit.status" > job.log 2>&1 < /dev/null &'
-$G 'cd work && { cat exit.status 2>/dev/null || tail -n 3 job.log; }'   # repeat every minute or so
+$G 'cd work && { cat exit.status 2>/dev/null || tail -n 3 job.log; }'
 ```
+
+Poll at 60 s or slower, never in a tight `until …; sleep 10` loop, and set a deadline
+before you start (the expected run plus margin, within the lease's end): past it, read
+the log and decide what to do, rather than keep waiting. The same holds for `list` and `pools`.
 
 ### 7. Copy results back
 
@@ -240,6 +264,9 @@ Expiry would release it eventually; don't leave it to expiry.
 - Release the moment you're done; one lease per job, not one held for the session.
 - `list` shows everyone's leases. **Touch only leases you created.**
 - On 75, wait (`--wait`) or run locally. Don't loop `request` in a tight retry.
+- Every `ssh lease@$C …` and every unmultiplexed guest connection is a session on a
+  controller others share: multiplex guest connections (step 3), and poll the guest's
+  job, `list` and `pools` at 60 s or slower, each with a deadline.
 - Parallelise inside one big guest before taking several.
 
 ## Benchmarks
