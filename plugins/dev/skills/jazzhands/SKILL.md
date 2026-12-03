@@ -235,7 +235,7 @@ $G 'cd work && { cat exit.status 2>/dev/null || tail -n 3 job.log; }'
 
 Poll at 60 s or slower, never in a tight `until …; sleep 10` loop, and set a deadline
 before you start (the expected run plus margin, within the lease's end): past it, read
-the log and decide, rather than wait on. The same holds for `list` and `pools`.
+the log and decide what to do, rather than keep waiting. The same holds for `list` and `pools`.
 
 ### 7. Copy results back
 
