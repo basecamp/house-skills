@@ -133,7 +133,7 @@ rg -n '^[^`]*sleep ([1-9]|[1-5][0-9])\b' SKILL.md | rg -v 'seq 30' && echo FAIL 
 | Lease released mid-job | `trap … EXIT` in an agent's per-call shell | State in `$W/env`; release explicitly |
 | Lease adopted by another tool | Main key shared with a long-running tool that leases | Per-task key |
 | Lease granted, but ssh to it is refused for good | The wrong public key went to `request` | Compare the fingerprint the controller echoes with `$FP`; `release` and request again |
-| `release` exits 64 | An older controller without the verb | Poweroff in the guest |
+| `release` exits 64, or fails otherwise | An older controller without the verb, or the controller unreachable | Poweroff in the guest |
 | `mkdir /work` fails on a Mac | macOS root filesystem is read-only | Work under the login's home |
 | A submodule's `.env` reaches the guest | `git ls-files` lists a submodule as a directory, and tar recurses into it | `--recurse-submodules`, and `tar --no-recursion` |
 | `$C`, `$L` or `RSYNC_RSH` empty in a later step | Each tool call is a fresh shell | Everything a later step needs goes in `$W/env`, sourced first |

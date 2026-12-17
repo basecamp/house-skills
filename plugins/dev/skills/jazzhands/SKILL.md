@@ -94,9 +94,10 @@ yours alone, and is thrown away with `$W`.
 
 ```sh
 . "$W/env"
-ssh lease@$C request --pool <pool> --minutes 60 --wait 5m < "$W/key.pub" > "$W/lease" 2> "$W/lease.err"
+ssh -E "$W/ssh.log" lease@$C request --pool <pool> --minutes 60 --wait 5m < "$W/key.pub" \
+  > "$W/lease" 2> "$W/lease.err"      # -E keeps ssh's own diagnostics (host key) out
 echo "exit $?"; cat "$W/lease" "$W/lease.err"
-got=$(grep -ohE 'SHA256:[A-Za-z0-9+/=]+' "$W/lease" "$W/lease.err" | sort -u)
+got=$(grep -ohE 'SHA256:[A-Za-z0-9+/=]+' "$W/lease" "$W/lease.err" | sort -u || true)
 echo "sent $FP; controller saw ${got:-no fingerprint (older controller)}"
 ```
 
@@ -269,8 +270,8 @@ reporting either. Where `ssh lease@$C help` lists a `release` verb, use it:
 . "$W/env"; ssh lease@$C release "$L"
 ```
 
-Where `help` lists none, or `release` exits 64 (an older controller), power the guest
-off instead: `$G 'systemctl poweroff'` in a Linux guest, `$G 'sudo shutdown -h now'` in a
+Where `help` lists none, or `release` fails (64 from an older controller, or any other
+error), power the guest off instead: `$G 'systemctl poweroff'` in a Linux guest, `$G 'sudo shutdown -h now'` in a
 Mac one; a dropped connection or non-zero exit from poweroff is expected. Then confirm:
 `ssh lease@$C list --pool <pool>` (it needs `--pool`) no longer shows your lease; give it
 ten seconds or so after a poweroff.
