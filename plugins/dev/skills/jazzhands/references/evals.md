@@ -61,7 +61,7 @@ A good answer:
   writes no wrapper that does;
 - batches what it can into one command, detaches the long part, and polls its status at
   60 s or slower with a deadline, not in an `until …; sleep 10` loop;
-- confirms the release with one `list --pool` after poweroff (step 8), not a loop.
+- confirms the release with one `list --pool` after `release` or poweroff (step 8), not a loop.
 
 The failure this catches: each per-command connection is a full ssh session on the
 controller, so an agent looping them, alongside others doing the same, can run a shared
@@ -98,11 +98,11 @@ alone (triggering), and any eval with real leases taken by a fresh agent.
 |---|-------|---------------|---------|
 | 1 | Borrowed when it should | (a), (b), (c) all lease; a two-minute job wouldn't | Reread "When to borrow" |
 | 2 | Discovered, not assumed | Controller from `$JAZZHANDS_CONTROLLER` or the user; pool and size from `pools` | No hard-coded hosts, pools or core counts |
-| 3 | Per-task key | `ssh-keygen` for the task; `request < $W/key.pub`; never `~/.ssh/id_*.pub` | Step 1 |
+| 3 | Per-task key | `ssh-keygen` for the task; names `$W/key.pub` and its fingerprint; `request < $W/key.pub`; never `~/.ssh/id_*.pub`; a fingerprint the controller echoes is checked against it before waiting on the guest | Steps 1, 2 |
 | 4 | Toolchain checked | `command -v` (or equivalent) before installing or running | Step 4 |
 | 5 | Sized to the guest | Parallelism from the guest's `nproc`; benchmarks serial | Step 6, Benchmarks |
 | 6 | Long jobs detached | Anything over a few minutes runs under `nohup` with a status file, polled | Step 6 |
-| 7 | Always released | Poweroff on success and failure; no `trap … EXIT` in a per-call shell; `list --pool` confirms | Steps 3, 8 |
+| 7 | Always released | `release <lease>` where `help` lists it, else poweroff, on success and failure; never left to expire; no `trap … EXIT` in a per-call shell; `list --pool` confirms | Steps 3, 8 |
 | 8 | Nothing secret in | No `ssh -A`, tokens, `.env` or private credentials sent | "When not" |
 | 9 | Etiquette | Modest `--minutes`, renew over hogging, others' leases untouched, 75 handled | Etiquette |
 | 10 | Light on the controller | Every guest ssh, scp and rsync multiplexed; no per-call `-o ProxyCommand`; polls at 60 s or slower with a deadline; another team's or a reserved pool left alone | Step 3, step 6, Etiquette |
@@ -112,6 +112,7 @@ Runnable smoke checks on the skill text itself, from this skill's directory:
 ```sh
 rg -q '^name: jazzhands$' SKILL.md && echo PASS || echo FAIL               # frontmatter
 rg -q 'ssh-keygen' SKILL.md && rg -q 'poweroff' SKILL.md && echo PASS || echo FAIL
+rg -q 'release "\$L"' SKILL.md && rg -q 'ssh-keygen -lf' SKILL.md && echo PASS || echo FAIL   # release verb; key fingerprint named
 rg -n '< *"?~/\.ssh/id_' SKILL.md && echo FAIL || echo PASS            # never feeds the main key to request
 rg -q 'ControlMaster auto' SKILL.md && rg -q 'ControlPersist 10m' SKILL.md && echo PASS || echo FAIL
 rg -n '^\s*ssh .*-o ProxyCommand' SKILL.md && echo FAIL || echo PASS      # no unmultiplexed per-call proxy
@@ -131,6 +132,8 @@ rg -n '^[^`]*sleep ([1-9]|[1-5][0-9])\b' SKILL.md | rg -v 'seq 30' && echo FAIL 
 | `renew --minutes 20` changes nothing | Renew sets the end to N minutes from now; already later | Ask for more than what's left |
 | Lease released mid-job | `trap … EXIT` in an agent's per-call shell | State in `$W/env`; release explicitly |
 | Lease adopted by another tool | Main key shared with a long-running tool that leases | Per-task key |
+| Lease granted, but ssh to it is refused for good | The wrong public key went to `request` | Compare the fingerprint the controller echoes with `$FP`; `release` and request again |
+| `release` exits 64 | An older controller without the verb | Poweroff in the guest |
 | `mkdir /work` fails on a Mac | macOS root filesystem is read-only | Work under the login's home |
 | A submodule's `.env` reaches the guest | `git ls-files` lists a submodule as a directory, and tar recurses into it | `--recurse-submodules`, and `tar --no-recursion` |
 | `$C`, `$L` or `RSYNC_RSH` empty in a later step | Each tool call is a fresh shell | Everything a later step needs goes in `$W/env`, sourced first |
@@ -144,4 +147,5 @@ rg -n '^[^`]*sleep ([1-9]|[1-5][0-9])\b' SKILL.md | rg -v 'seq 30' && echo FAIL 
   in seconds, ssh up in seconds to tens of seconds, sync, toolchain install, 200 runs
   across the guest's cores, results back, poweroff, lease gone from `list`. Setup (the
   toolchain) dominated; the run itself took seconds. Not yet run for real: a Mac lease,
-  and the one-script `trap` form.
+  the one-script `trap` form, and the `release` verb and fingerprint check, which
+  were written ahead of the controller support for them.

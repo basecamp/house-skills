@@ -78,10 +78,13 @@ a `trap ... EXIT` there, or the lease is released when that one call's shell exi
 C=${JAZZHANDS_CONTROLLER:?or the controller the user named}
 W=$(mktemp -d); echo "$W"            # task dir: key, ssh config, state
 ssh-keygen -q -t ed25519 -N '' -C "lease-$(basename "$PWD")" -f "$W/key"
-printf 'C=%s\nW=%s\n' "$C" "$W" > "$W/env"   # every later step starts with: . <W>/env
+printf 'C=%s\nW=%s\nFP=%s\n' "$C" "$W" "$(ssh-keygen -lf "$W/key.pub" | awk '{print $2}')" > "$W/env"
+. "$W/env"; echo "requesting with $W/key.pub, $FP"   # every later step starts with: . <W>/env
 ```
 
 Step by step, start each later call with `W=<the path it printed>; . "$W/env"`.
+Say which key you send, as above: the path `$W/key.pub` and its `SHA256:` fingerprint
+`$FP`, so the user and step 2 can tell it from any other key.
 
 Never request with your main key (`~/.ssh/id_ed25519.pub`): a long-running tool that
 leases with the same key can adopt leases made with it. A key made for the task is
@@ -91,8 +94,10 @@ yours alone, and is thrown away with `$W`.
 
 ```sh
 . "$W/env"
-ssh lease@$C request --pool <pool> --minutes 60 --wait 5m < "$W/key.pub" > "$W/lease"
-echo "exit $?"; cat "$W/lease"
+ssh lease@$C request --pool <pool> --minutes 60 --wait 5m < "$W/key.pub" > "$W/lease" 2> "$W/lease.err"
+echo "exit $?"; cat "$W/lease" "$W/lease.err"
+got=$(grep -ohE 'SHA256:[A-Za-z0-9+/=]+' "$W/lease" "$W/lease.err" | sort -u)
+echo "sent $FP; controller saw ${got:-no fingerprint (older controller)}"
 ```
 
 It prints `<lease> on <hand> until <time> (Nm left)`, then an ssh line with the login
@@ -100,6 +105,14 @@ It prints `<lease> on <hand> until <time> (Nm left)`, then an ssh line with the 
 plus margin, not the maximum. Unsure how long it will run there? Scale the local time by
 local cores over guest cores, add setup (toolchain, services: often minutes), and renew
 if it runs long.
+
+Before you wait for the guest, check the key. A controller that echoes the key it
+received prints its `SHA256:` fingerprint; it must equal `$FP`. If it differs, you sent
+the wrong key and can't get in to power the guest off: end the lease with
+`ssh lease@$C release <lease>` (step 8; where there's no `release`, tell the user and
+leave it to expire), then request again with `$W/key.pub`. A controller that echoes no
+fingerprint is older: go on. Compare fingerprints only; the controller drops the key's
+comment.
 
 Exit codes are sysexits: **75** no slot now (temporary: wait, retry later, or run
 locally), **64** usage (wrong flag, minutes beyond the pool's limit), **69** unavailable.
@@ -112,7 +125,7 @@ with `-F`, so `Host *` touches nothing else):
 
 ```sh
 . "$W/env"
-L=$(awk 'NR==1{print $1}' "$W/lease")
+L=$(grep -oE -m1 '^lease-[a-z0-9-]+' "$W/lease")
 cat > "$W/ssh_config" <<EOF
 Host *
   ProxyCommand ssh lease@$C connect %n
@@ -135,7 +148,7 @@ for i in $(seq 30); do $G true 2>/dev/null && break; sleep 2; done
 As one script, also release on exit (step 8):
 
 ```sh
-trap '$G "systemctl poweroff" || true; ssh -F "$W/ssh_config" -O exit "root@$L" 2>/dev/null || true' EXIT
+trap 'ssh lease@$C release "$L" || $G "systemctl poweroff" || true; ssh -F "$W/ssh_config" -O exit "root@$L" 2>/dev/null || true' EXIT
 ```
 
 A fresh guest refuses ssh for seconds to tens of seconds after `request` returns: retry, as above.
@@ -249,11 +262,18 @@ alongside the results, so a reader knows where they came from.
 
 ### 8. Release
 
-`. "$W/env"; $G 'systemctl poweroff'` in a Linux guest, `sudo shutdown -h now` in a Mac one; a
-dropped connection or non-zero exit from poweroff is expected. Step by step, run it
-yourself when the job ends **or fails**, before reporting either. Then confirm:
+End the lease the moment you're done with it, when the job ends **or fails**, before
+reporting either. Where `ssh lease@$C help` lists a `release` verb, use it:
+
+```sh
+. "$W/env"; ssh lease@$C release "$L"
+```
+
+Where `help` lists none, or `release` exits 64 (an older controller), power the guest
+off instead: `$G 'systemctl poweroff'` in a Linux guest, `$G 'sudo shutdown -h now'` in a
+Mac one; a dropped connection or non-zero exit from poweroff is expected. Then confirm:
 `ssh lease@$C list --pool <pool>` (it needs `--pool`) no longer shows your lease; give it
-ten seconds or so after poweroff.
+ten seconds or so after a poweroff.
 Expiry would release it eventually; don't leave it to expiry.
 
 ## Etiquette
@@ -282,8 +302,8 @@ from a different pool or machine as if they were the same environment.
 
 ## Mac leases
 
-Same loop, with `admin@<lease>`, `sudo shutdown -h now` to release, and fewer slots, so
-keep them short. Screen Sharing: add `-L 5901:127.0.0.1:5900` to the ssh command, then
+Same loop, with `admin@<lease>`, `release` to end it (`sudo shutdown -h now` where the
+controller has no `release`), and fewer slots, so keep them short. Screen Sharing: add `-L 5901:127.0.0.1:5900` to the ssh command, then
 open `vnc://localhost:5901`.
 
 ## References
