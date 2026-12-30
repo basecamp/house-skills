@@ -19,4 +19,8 @@ echo "==> Testing modernize-rails-app's scripts…"
 "$ROOT/test/modernize-rails-app/run"
 
 echo ""
+echo "==> Scanning the git history for secrets…"
+gitleaks git --no-banner --redact --verbose --log-opts='--diff-merges=first-parent HEAD' "$ROOT"
+
+echo ""
 echo "CI passed."
